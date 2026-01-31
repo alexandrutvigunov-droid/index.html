@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Delivery Route</title>
+<style>
+  body { font-family: -apple-system, system-ui, Arial; margin: 16px; background:#0f172a; color:#e5e7eb; }
+  h1 { font-size: 20px; margin-bottom: 12px; }
+  button { padding: 10px 14px; border-radius: 10px; border: none; background:#6366f1; color:#fff; font-size: 16px; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .list { margin-top: 12px; }
+  .item { background:#111827; border:1px solid #1f2937; border-radius:10px; padding:10px; margin-bottom:8px; display:flex; gap:8px; align-items:center; }
+  .addr { flex:1; font-size:14px; }
+  .mini { background:#374151; font-size:12px; padding:6px 8px; }
+  .danger { background:#7c2d12; }
+  .ok { background:#065f46; }
+  .footer { margin-top: 14px; display:flex; gap:8px; }
+  input[type="file"] { display:none; }
+</style>
+</head>
+<body>
+
+<h1>Маршрут доставки</h1>
+
+<div class="row">
+  <button onclick="scanQR()">Сканировать QR</button>
+  <button class="mini" onclick="clearAll()">Очистить</button>
+</div>
+
+<div class="list" id="list"></div>
+
+<div class="footer">
+  <button class="ok" onclick="openAppleMaps()">Открыть маршрут в Apple Maps</button>
+</div>
+
+<!-- скрытый input для камеры -->
+<input id="fileInput" type="file" accept="image/*" capture="environment"/>
+
+<script>
+const START_ADDRESS = "Hildegard-Burjan-Platz 1, 02826 Görlitz";
+const STORAGE_KEY = "delivery_addresses_v1";
+let addresses = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+
+render();
+
+function save() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(addresses));
+}
+
+function render() {
+  const el = document.getElementById("list");
+  el.innerHTML = "";
+  addresses.forEach((a, i) => {
+    const d = document.createElement("div");
+    d.className = "item";
+    d.innerHTML = `
+      <div class="addr">${i+1}. ${a}</div>
+      <button class="mini" onclick="moveUp(${i})">↑</button>
+      <button class="mini" onclick="moveDown(${i})">↓</button>
+      <button class="mini danger" onclick="removeAt(${i})">✕</button>
+    `;
+    el.appendChild(d);
+  });
+}
+
+function moveUp(i){ if(i>0){ [addresses[i-1],addresses[i]]=[addresses[i],addresses[i-1]]; save(); render(); } }
+function moveDown(i){ if(i<addresses.length-1){ [addresses[i+1],addresses[i]]=[addresses[i],addresses[i+1]]; save(); render(); } }
+function removeAt(i){ addresses.splice(i,1); save(); render(); }
+function clearAll(){ if(confirm("Очистить список?")){ addresses=[]; save(); render(); } }
+
+function scanQR(){
+  // используем камеру через file input (Safari PWA)
+  document.getElementById("fileInput").click();
+}
+
+document.getElementById("fileInput").addEventListener("change", async (e)=>{
+  const file = e.target.files[0];
+  if(!file) return;
+
+  // читаем QR через BarcodeDetector (iOS 16+)
+  try{
+    if(!("BarcodeDetector" in window)){
+      alert("На этом iOS нет BarcodeDetector. Обнови iOS.");
+      return;
+    }
+    const bitmap = await createImageBitmap(file);
+    const detector = new BarcodeDetector({formats:["qr_code"]});
+    const codes = await detector.detect(bitmap);
+    if(!codes.length){ alert("QR не найден"); return; }
+    const text = codes[0].rawValue;
+    handleQR(text);
+  }catch(err){
+    alert("Ошибка сканирования");
+    console.error(err);
+  }finally{
+    e.target.value="";
+  }
+});
+
+function handleQR(text){
+  // ожидаем Google Maps /maps/dir/START/END
+  try{
+    const u = new URL(text);
+    if(!u.pathname.includes("/maps/dir/")){ alert("Не маршрут Google Maps"); return; }
+    const parts = u.pathname.split("/maps/dir/")[1].split("/").filter(Boolean);
+    const end = decodeURIComponent(parts[parts.length-1].replace(/\+/g," "));
+    addresses.push(end);
+    autoSort();
+    save();
+    render();
+  }catch(e){
+    alert("Неверный QR");
+  }
+}
+
+function autoSort(){
+  // простая эвристика: сортировка по алфавиту как стаб. MVP
+  // (следующий шаг — расстояния через Geolocation)
+  addresses = addresses.slice();
+}
+
+function openAppleMaps(){
+  if(!addresses.length){ alert("Список пуст"); return; }
+  const params = addresses.map(a => "daddr=" + encodeURIComponent(a)).join("&");
+  const url = "https://maps.apple.com/?" + params;
+  location.href = url;
+}
+</script>
+</body>
+</html>
